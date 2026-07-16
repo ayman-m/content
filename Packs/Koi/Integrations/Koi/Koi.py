@@ -43,6 +43,15 @@ class ApiPaths:
     BLOCKLIST = f"{BASE}/policies/blocklist"
     INVENTORY = f"{BASE}/inventory"
     INVENTORY_SEARCH = f"{BASE}/inventory/search"
+    APPROVAL_REQUESTS = f"{BASE}/approval-requests"
+    DEVICES = f"{BASE}/devices"
+    FINDINGS = f"{BASE}/findings"
+    GROUPS = f"{BASE}/groups"
+    RUNTIME_POLICIES = f"{BASE}/hardening/runtime-policies"
+    KOIDEX_SEARCH = f"{BASE}/koidex/search"
+    KOIDEX_RISK_REPORT = f"{BASE}/koidex/risk-report"
+    REMEDIATIONS = f"{BASE}/remediations"
+    USERS = f"{BASE}/users"
 
     @classmethod
     def policy(cls, policy_id: int) -> str:
@@ -58,6 +67,22 @@ class ApiPaths:
     def inventory_item_endpoints(cls, item_id: str) -> str:
         """Return the path for the endpoints of a specific inventory item."""
         return f"{cls.INVENTORY}/{item_id}/endpoints"
+
+    @classmethod
+    def device_inventory(cls, device_id: str) -> str:
+        """Items installed on a specific device. URL-encoding the id
+        guards against future device-id schemes that include reserved
+        characters."""
+        from urllib.parse import quote
+
+        return f"{cls.DEVICES}/{quote(device_id, safe='')}/inventory"
+
+    @classmethod
+    def runtime_policy(cls, policy_id: str) -> str:
+        """A single runtime (hardening) policy by ID."""
+        from urllib.parse import quote
+
+        return f"{cls.RUNTIME_POLICIES}/{quote(policy_id, safe='')}"
 
 
 class Config:
@@ -997,6 +1022,184 @@ class Client(ContentClient):
         demisto.debug(f"[API] Sending {len(events)} events to XSIAM")
         send_events_to_xsiam(events=events, vendor=Config.VENDOR, product=Config.PRODUCT)
         demisto.debug(f"[API] Successfully sent {len(events)} events to XSIAM")
+
+    def get_devices(
+        self,
+        page: int,
+        page_size: int,
+        status: str | None = None,
+        last_seen_gte: str | None = None,
+        last_seen_lte: str | None = None,
+    ) -> dict[str, Any]:
+        """List devices. status ∈ {active, stale}."""
+        params: dict[str, Any] = {"page": page, "page_size": page_size}
+        if status:
+            params["status"] = status
+        if last_seen_gte:
+            params["last_seen_gte"] = last_seen_gte
+        if last_seen_lte:
+            params["last_seen_lte"] = last_seen_lte
+        demisto.debug(f"[API] Fetching devices | Params: {params}")
+        return self._http_request(method="GET", url_suffix=ApiPaths.DEVICES, params=params)
+
+    def get_device_inventory(
+        self,
+        device_id: str,
+        page: int,
+        page_size: int,
+        finding_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Items installed on a single device."""
+        params: dict[str, Any] = {"page": page, "page_size": page_size}
+        if finding_id:
+            params["finding_id"] = finding_id
+        url_suffix = ApiPaths.device_inventory(device_id)
+        demisto.debug(f"[API] Fetching inventory for device {device_id} | Params: {params}")
+        return self._http_request(method="GET", url_suffix=url_suffix, params=params)
+
+    def get_runtime_policies(
+        self,
+        page: int,
+        page_size: int,
+    ) -> dict[str, Any]:
+        """Agent runtime / hardening enforcement policies."""
+        params = {"page": page, "page_size": page_size}
+        demisto.debug(f"[API] Fetching runtime policies | Params: {params}")
+        return self._http_request(
+            method="GET",
+            url_suffix=ApiPaths.RUNTIME_POLICIES,
+            params=params,
+        )
+
+    def get_runtime_policy(self, policy_id: str) -> dict[str, Any]:
+        """Single hardening policy by ID. Returns the full rule tree."""
+        url_suffix = ApiPaths.runtime_policy(policy_id)
+        demisto.debug(f"[API] Fetching runtime policy {policy_id}")
+        return self._http_request(method="GET", url_suffix=url_suffix)
+
+    def get_findings(self, page: int, page_size: int) -> dict[str, Any]:
+        """Catalog of detection definitions (risk + description)."""
+        params = {"page": page, "page_size": page_size}
+        demisto.debug(f"[API] Fetching findings | Params: {params}")
+        return self._http_request(
+            method="GET",
+            url_suffix=ApiPaths.FINDINGS,
+            params=params,
+        )
+
+    def get_approval_requests(
+        self,
+        page: int,
+        page_size: int,
+        approval_status: str | None = None,
+        marketplace: str | None = None,
+        requested_by: str | None = None,
+        created_at_gte: str | None = None,
+        created_at_lte: str | None = None,
+    ) -> dict[str, Any]:
+        """Pending/approved/rejected approval requests."""
+        params: dict[str, Any] = {"page": page, "page_size": page_size}
+        for k, v in (
+            ("approval_status", approval_status),
+            ("marketplace", marketplace),
+            ("requested_by", requested_by),
+            ("created_at_gte", created_at_gte),
+            ("created_at_lte", created_at_lte),
+        ):
+            if v:
+                params[k] = v
+        demisto.debug(f"[API] Fetching approval requests | Params: {params}")
+        return self._http_request(
+            method="GET",
+            url_suffix=ApiPaths.APPROVAL_REQUESTS,
+            params=params,
+        )
+
+    def get_remediations(
+        self,
+        page: int,
+        page_size: int,
+        status: str | None = None,
+        risk_level: str | None = None,
+        platform: str | None = None,
+        hostname: str | None = None,
+        reason: str | None = None,
+        sort_by: str | None = None,
+        sort_direction: str | None = None,
+    ) -> dict[str, Any]:
+        """Remediation queue. status ∈ {open, pending, remediated, dismissed}."""
+        params: dict[str, Any] = {"page": page, "page_size": page_size}
+        for k, v in (
+            ("status", status),
+            ("risk_level", risk_level),
+            ("platform", platform),
+            ("hostname", hostname),
+            ("reason", reason),
+            ("sort_by", sort_by),
+            ("sort_direction", sort_direction),
+        ):
+            if v:
+                params[k] = v
+        demisto.debug(f"[API] Fetching remediations | Params: {params}")
+        return self._http_request(
+            method="GET",
+            url_suffix=ApiPaths.REMEDIATIONS,
+            params=params,
+        )
+
+    def get_groups(self, page: int, page_size: int) -> dict[str, Any]:
+        """Device groups (max 9 per customer)."""
+        params = {"page": page, "page_size": page_size}
+        demisto.debug(f"[API] Fetching groups | Params: {params}")
+        return self._http_request(
+            method="GET",
+            url_suffix=ApiPaths.GROUPS,
+            params=params,
+        )
+
+    def get_users(self) -> dict[str, Any]:
+        """All users. Endpoint is not paginated — single GET returns the
+        complete list."""
+        demisto.debug("[API] Fetching users")
+        return self._http_request(method="GET", url_suffix=ApiPaths.USERS)
+
+    def get_koidex_search(
+        self,
+        marketplace: str,
+        search_term: str,
+        page: int,
+        page_size: int,
+    ) -> dict[str, Any]:
+        """Search the Koi catalog database for items by name/term."""
+        params = {
+            "marketplace": marketplace,
+            "search_term": search_term,
+            "page": page,
+            "page_size": page_size,
+        }
+        demisto.debug(f"[API] Koidex search | Params: {params}")
+        return self._http_request(
+            method="GET",
+            url_suffix=ApiPaths.KOIDEX_SEARCH,
+            params=params,
+        )
+
+    def get_koidex_risk_report(
+        self,
+        item_id: str,
+        marketplace: str,
+        version: str | None = None,
+    ) -> dict[str, Any]:
+        """Full risk + compliance report for an item from the Koi catalog."""
+        params: dict[str, Any] = {"item_id": item_id, "marketplace": marketplace}
+        if version:
+            params["version"] = version
+        demisto.debug(f"[API] Koidex risk-report | Params: {params}")
+        return self._http_request(
+            method="GET",
+            url_suffix=ApiPaths.KOIDEX_RISK_REPORT,
+            params=params,
+        )
 
 
 # endregion
@@ -2252,6 +2455,540 @@ def _fetch_item_endpoints_with_pagination(
 # Main router
 # =================================
 
+def _validate_pagination_args(args: dict[str, Any]) -> tuple[int | None, int, int | None]:
+    """Parse + validate the common pagination args (page, page_size, limit).
+    Raises DemistoException on out-of-range values."""
+    page_arg = arg_to_number(args.get("page"))
+    page_size = arg_to_number(args.get("page_size")) or Config.DEFAULT_PAGE_SIZE
+    limit_arg = arg_to_number(args.get("limit"))
+    if page_size > Config.MAX_PAGE_SIZE:
+        raise DemistoException(f"page_size ({page_size}) exceeds the maximum allowed value of {Config.MAX_PAGE_SIZE}.")
+    if limit_arg and limit_arg > Config.MAX_LIMIT:
+        raise DemistoException(f"limit ({limit_arg}) exceeds the maximum allowed value of {Config.MAX_LIMIT}.")
+    return page_arg, page_size, limit_arg
+
+
+def _paginate_list_endpoint(
+    fetch_one_page,
+    result_key: str,
+    limit: int,
+    page_size: int = Config.MAX_PAGE_SIZE,
+) -> list[dict]:
+    """Generic auto-paginator for list endpoints.
+
+    `fetch_one_page` is a callable taking (page, page_size) and returning
+    the raw dict response. `result_key` is the top-level key under which
+    the items list lives ("devices", "items", "policies", ...).
+    """
+    out: list[dict] = []
+    page = Config.DEFAULT_PAGE
+    while len(out) < limit:
+        response = fetch_one_page(page=page, page_size=page_size)
+        batch = response.get(result_key, []) if isinstance(response, dict) else []
+        if not batch:
+            demisto.debug(f"[Pagination] Page {page}: Empty. Stopping.")
+            break
+        out.extend(batch)
+        demisto.debug(f"[Pagination] Page {page}: +{len(batch)} ({result_key}). Total: {len(out)}")
+        if len(batch) < page_size:
+            demisto.debug("[Pagination] Last page (partial). Stopping.")
+            break
+        page += 1
+    if len(out) > limit:
+        out = out[:limit]
+    demisto.debug(f"[Pagination] Returning {len(out)} {result_key}")
+    return out
+
+
+def koi_devices_list_command(client: Client, args: dict[str, Any]) -> CommandResults:
+    """List devices registered with Koi."""
+    demisto.debug("[Command] koi-devices-list triggered")
+    page_arg, page_size, limit_arg = _validate_pagination_args(args)
+    status = args.get("status")
+    last_seen_gte = args.get("last_seen_gte")
+    last_seen_lte = args.get("last_seen_lte")
+
+    if page_arg:
+        response = client.get_devices(
+            page=page_arg,
+            page_size=page_size,
+            status=status,
+            last_seen_gte=last_seen_gte,
+            last_seen_lte=last_seen_lte,
+        )
+        devices = response.get("devices", [])
+    else:
+        limit = limit_arg or Config.DEFAULT_LIMIT
+        devices = _paginate_list_endpoint(
+            lambda page, page_size: client.get_devices(
+                page=page,
+                page_size=page_size,
+                status=status,
+                last_seen_gte=last_seen_gte,
+                last_seen_lte=last_seen_lte,
+            ),
+            result_key="devices",
+            limit=limit,
+        )
+
+    readable_output = tableToMarkdown(
+        f"{INTEGRATION_NAME} Devices",
+        devices,
+        headers=["id", "hostname", "os", "status", "last_seen", "last_logged_on_user", "serial", "registered_at"],
+        headerTransform=string_to_table_header,
+    )
+    return CommandResults(
+        readable_output=readable_output,
+        outputs_prefix="Koi.Device",
+        outputs_key_field="id",
+        outputs=devices,
+    )
+
+
+def koi_device_inventory_get_command(client: Client, args: dict[str, Any]) -> CommandResults:
+    """List items installed on a single device."""
+    demisto.debug("[Command] koi-device-inventory-get triggered")
+    device_id = args.get("device_id")
+    if not device_id:
+        raise DemistoException("device_id is required.")
+    page_arg, page_size, limit_arg = _validate_pagination_args(args)
+    finding_id = args.get("finding_id")
+
+    if page_arg:
+        response = client.get_device_inventory(
+            device_id=device_id,
+            page=page_arg,
+            page_size=page_size,
+            finding_id=finding_id,
+        )
+        items = response.get("inventory", [])
+    else:
+        limit = limit_arg or Config.DEFAULT_LIMIT
+        items = _paginate_list_endpoint(
+            lambda page, page_size: client.get_device_inventory(
+                device_id=device_id,
+                page=page,
+                page_size=page_size,
+                finding_id=finding_id,
+            ),
+            result_key="inventory",
+            limit=limit,
+        )
+
+    # Decorate each item with the parent device id so downstream
+    # automations can join without re-querying.
+    for it in items:
+        it["device_id"] = device_id
+
+    readable_output = tableToMarkdown(
+        f"{INTEGRATION_NAME} Device Inventory — {device_id}",
+        items,
+        headers=[
+            "item_id",
+            "item_display_name",
+            "version",
+            "marketplace",
+            "platform",
+            "publisher",
+            "risk_level",
+            "activation_status",
+            "first_seen",
+            "last_seen",
+            "local_full_path",
+        ],
+        headerTransform=string_to_table_header,
+    )
+    return CommandResults(
+        readable_output=readable_output,
+        outputs_prefix="Koi.DeviceInventory",
+        outputs_key_field="item_id",
+        outputs=items,
+    )
+
+
+def koi_runtime_policies_list_command(client: Client, args: dict[str, Any]) -> CommandResults:
+    """List agent runtime (hardening) policies."""
+    demisto.debug("[Command] koi-runtime-policies-list triggered")
+    page_arg, page_size, limit_arg = _validate_pagination_args(args)
+
+    if page_arg:
+        response = client.get_runtime_policies(page=page_arg, page_size=page_size)
+        policies = response.get("policies", [])
+    else:
+        limit = limit_arg or Config.DEFAULT_LIMIT
+        policies = _paginate_list_endpoint(
+            lambda page, page_size: client.get_runtime_policies(page=page, page_size=page_size),
+            result_key="policies",
+            limit=limit,
+        )
+
+    readable_output = tableToMarkdown(
+        f"{INTEGRATION_NAME} Runtime Policies",
+        policies,
+        headers=[
+            "id",
+            "display_name",
+            "description",
+            "agents",
+            "enforcement_mode",
+            "enabled",
+            "group_ids",
+            "created_by",
+            "created_at",
+            "updated_at",
+        ],
+        headerTransform=string_to_table_header,
+    )
+    return CommandResults(
+        readable_output=readable_output,
+        outputs_prefix="Koi.RuntimePolicy",
+        outputs_key_field="id",
+        outputs=policies,
+    )
+
+
+def koi_runtime_policy_get_command(client: Client, args: dict[str, Any]) -> CommandResults:
+    """Get a single runtime policy by ID (returns the full rule tree)."""
+    demisto.debug("[Command] koi-runtime-policy-get triggered")
+    policy_id = args.get("policy_id")
+    if not policy_id:
+        raise DemistoException("policy_id is required.")
+    policy = client.get_runtime_policy(policy_id=policy_id)
+
+    # Render the rule tree as a sub-table so operators can see the
+    # enforcement payload without dropping to raw JSON.
+    summary_rows = [
+        {
+            "id": policy.get("id"),
+            "display_name": policy.get("display_name"),
+            "enforcement_mode": policy.get("enforcement_mode"),
+            "enabled": policy.get("enabled"),
+            "agents": policy.get("agents"),
+            "rules_count": len(policy.get("rules", []) or []),
+        }
+    ]
+    readable_output = tableToMarkdown(
+        f"{INTEGRATION_NAME} Runtime Policy — {policy.get('display_name', policy_id)}",
+        summary_rows,
+        headers=["id", "display_name", "enforcement_mode", "enabled", "agents", "rules_count"],
+        headerTransform=string_to_table_header,
+    )
+    return CommandResults(
+        readable_output=readable_output,
+        outputs_prefix="Koi.RuntimePolicy",
+        outputs_key_field="id",
+        outputs=policy,
+    )
+
+
+def koi_findings_list_command(client: Client, args: dict[str, Any]) -> CommandResults:
+    """List finding (detection) definitions."""
+    demisto.debug("[Command] koi-findings-list triggered")
+    page_arg, page_size, limit_arg = _validate_pagination_args(args)
+
+    if page_arg:
+        response = client.get_findings(page=page_arg, page_size=page_size)
+        items = response.get("items", [])
+    else:
+        limit = limit_arg or Config.DEFAULT_LIMIT
+        items = _paginate_list_endpoint(
+            lambda page, page_size: client.get_findings(page=page, page_size=page_size),
+            result_key="items",
+            limit=limit,
+        )
+
+    readable_output = tableToMarkdown(
+        f"{INTEGRATION_NAME} Findings",
+        items,
+        headers=["id", "name", "risk", "description"],
+        headerTransform=string_to_table_header,
+    )
+    return CommandResults(
+        readable_output=readable_output,
+        outputs_prefix="Koi.Finding",
+        outputs_key_field="id",
+        outputs=items,
+    )
+
+
+def koi_approval_requests_list_command(client: Client, args: dict[str, Any]) -> CommandResults:
+    """List approval requests."""
+    demisto.debug("[Command] koi-approval-requests-list triggered")
+    page_arg, page_size, limit_arg = _validate_pagination_args(args)
+    approval_status = args.get("approval_status")
+    marketplace = args.get("marketplace")
+    requested_by = args.get("requested_by")
+    created_at_gte = args.get("created_at_gte")
+    created_at_lte = args.get("created_at_lte")
+
+    if page_arg:
+        response = client.get_approval_requests(
+            page=page_arg,
+            page_size=page_size,
+            approval_status=approval_status,
+            marketplace=marketplace,
+            requested_by=requested_by,
+            created_at_gte=created_at_gte,
+            created_at_lte=created_at_lte,
+        )
+        items = response.get("items", [])
+    else:
+        limit = limit_arg or Config.DEFAULT_LIMIT
+        items = _paginate_list_endpoint(
+            lambda page, page_size: client.get_approval_requests(
+                page=page,
+                page_size=page_size,
+                approval_status=approval_status,
+                marketplace=marketplace,
+                requested_by=requested_by,
+                created_at_gte=created_at_gte,
+                created_at_lte=created_at_lte,
+            ),
+            result_key="items",
+            limit=limit,
+        )
+
+    readable_output = tableToMarkdown(
+        f"{INTEGRATION_NAME} Approval Requests",
+        items,
+        headers=[
+            "id",
+            "approval_status",
+            "marketplace",
+            "name",
+            "item_id",
+            "version",
+            "requested_by",
+            "justification",
+            "created_at",
+            "resolved_at",
+            "reject_reason",
+        ],
+        headerTransform=string_to_table_header,
+    )
+    return CommandResults(
+        readable_output=readable_output,
+        outputs_prefix="Koi.ApprovalRequest",
+        outputs_key_field="id",
+        outputs=items,
+    )
+
+
+def koi_remediations_list_command(client: Client, args: dict[str, Any]) -> CommandResults:
+    """List remediation suggestions."""
+    demisto.debug("[Command] koi-remediations-list triggered")
+    page_arg, page_size, limit_arg = _validate_pagination_args(args)
+    filters = {
+        "status": args.get("status"),
+        "risk_level": args.get("risk_level"),
+        "platform": args.get("platform"),
+        "hostname": args.get("hostname"),
+        "reason": args.get("reason"),
+        "sort_by": args.get("sort_by"),
+        "sort_direction": args.get("sort_direction"),
+    }
+
+    if page_arg:
+        response = client.get_remediations(page=page_arg, page_size=page_size, **filters)
+        items = response.get("items", [])
+    else:
+        limit = limit_arg or Config.DEFAULT_LIMIT
+        items = _paginate_list_endpoint(
+            lambda page, page_size: client.get_remediations(
+                page=page,
+                page_size=page_size,
+                **filters,
+            ),
+            result_key="items",
+            limit=limit,
+        )
+
+    readable_output = tableToMarkdown(
+        f"{INTEGRATION_NAME} Remediations",
+        items,
+        headers=[
+            "device_id",
+            "hostname",
+            "item_id",
+            "item_display_name",
+            "version",
+            "platform",
+            "risk_level",
+            "status",
+            "reason",
+            "triggered_at",
+            "triggered_by",
+            "last_script_run",
+            "dismissed_at",
+            "dismissed_by",
+        ],
+        headerTransform=string_to_table_header,
+    )
+    return CommandResults(
+        readable_output=readable_output,
+        outputs_prefix="Koi.Remediation",
+        outputs_key_field="item_id",
+        outputs=items,
+    )
+
+
+def koi_groups_list_command(client: Client, args: dict[str, Any]) -> CommandResults:
+    """List device groups."""
+    demisto.debug("[Command] koi-groups-list triggered")
+    page_arg, page_size, limit_arg = _validate_pagination_args(args)
+
+    if page_arg:
+        response = client.get_groups(page=page_arg, page_size=page_size)
+        groups = response.get("groups", [])
+    else:
+        limit = limit_arg or Config.DEFAULT_LIMIT
+        groups = _paginate_list_endpoint(
+            lambda page, page_size: client.get_groups(page=page, page_size=page_size),
+            result_key="groups",
+            limit=limit,
+        )
+
+    # Flatten device count for the table — full devices array remains in outputs.
+    table_rows = [
+        {
+            "id": g.get("id"),
+            "name": g.get("name"),
+            "device_count": len(g.get("devices", []) or []),
+            "created_at": g.get("created_at"),
+        }
+        for g in groups
+    ]
+    readable_output = tableToMarkdown(
+        f"{INTEGRATION_NAME} Groups",
+        table_rows,
+        headers=["id", "name", "device_count", "created_at"],
+        headerTransform=string_to_table_header,
+    )
+    return CommandResults(
+        readable_output=readable_output,
+        outputs_prefix="Koi.Group",
+        outputs_key_field="id",
+        outputs=groups,
+    )
+
+
+def koi_users_list_command(client: Client, args: dict[str, Any]) -> CommandResults:
+    """List users. Endpoint is unpaginated — single GET returns all rows."""
+    demisto.debug("[Command] koi-users-list triggered")
+    response = client.get_users()
+    users = response.get("users", []) if isinstance(response, dict) else []
+
+    readable_output = tableToMarkdown(
+        f"{INTEGRATION_NAME} Users",
+        users,
+        headers=["id", "email", "first_name", "last_name", "role", "status", "created_at"],
+        headerTransform=string_to_table_header,
+    )
+    return CommandResults(
+        readable_output=readable_output,
+        outputs_prefix="Koi.User",
+        outputs_key_field="id",
+        outputs=users,
+    )
+
+
+def koi_koidex_search_command(client: Client, args: dict[str, Any]) -> CommandResults:
+    """Search the Koi catalog database for items by name/term."""
+    demisto.debug("[Command] koi-koidex-search triggered")
+    marketplace = args.get("marketplace")
+    search_term = args.get("search_term")
+    if not marketplace or not search_term:
+        raise DemistoException("marketplace and search_term are required.")
+    page_arg, page_size, limit_arg = _validate_pagination_args(args)
+
+    if page_arg:
+        response = client.get_koidex_search(
+            marketplace=marketplace,
+            search_term=search_term,
+            page=page_arg,
+            page_size=page_size,
+        )
+        items = response.get("items", [])
+    else:
+        limit = limit_arg or Config.DEFAULT_LIMIT
+        items = _paginate_list_endpoint(
+            lambda page, page_size: client.get_koidex_search(
+                marketplace=marketplace,
+                search_term=search_term,
+                page=page,
+                page_size=page_size,
+            ),
+            result_key="items",
+            limit=limit,
+        )
+
+    readable_output = tableToMarkdown(
+        f"{INTEGRATION_NAME} Koidex Search — {marketplace}/{search_term}",
+        items,
+        headers=["item_id", "item_display_name", "marketplace", "package_name", "version", "installs"],
+        headerTransform=string_to_table_header,
+    )
+    return CommandResults(
+        readable_output=readable_output,
+        outputs_prefix="Koi.KoidexItem",
+        outputs_key_field="item_id",
+        outputs=items,
+    )
+
+
+def koi_koidex_risk_report_command(client: Client, args: dict[str, Any]) -> CommandResults:
+    """Risk + compliance report for a single catalog item."""
+    demisto.debug("[Command] koi-koidex-risk-report triggered")
+    item_id = args.get("item_id")
+    marketplace = args.get("marketplace")
+    version = args.get("version")
+    if not item_id or not marketplace:
+        raise DemistoException("item_id and marketplace are required.")
+
+    report = client.get_koidex_risk_report(
+        item_id=item_id,
+        marketplace=marketplace,
+        version=version,
+    )
+
+    # Operator-facing summary row — the full report goes to outputs.
+    findings_block = report.get("findings") or {}
+    compliance_block = report.get("compliance") or {}
+    summary = [
+        {
+            "item_id": report.get("item_id"),
+            "item_display_name": report.get("item_display_name"),
+            "marketplace": report.get("marketplace"),
+            "version": report.get("version"),
+            "risk_level": report.get("risk_level"),
+            "risk": report.get("risk"),
+            "findings_count": findings_block.get("total_count", len(findings_block.get("findings", []) or [])),
+            "compliance_count": compliance_block.get("total_count", len(compliance_block.get("rules", []) or [])),
+        }
+    ]
+    readable_output = tableToMarkdown(
+        f"{INTEGRATION_NAME} Koidex Risk Report — {item_id}",
+        summary,
+        headers=[
+            "item_id",
+            "item_display_name",
+            "marketplace",
+            "version",
+            "risk_level",
+            "risk",
+            "findings_count",
+            "compliance_count",
+        ],
+        headerTransform=string_to_table_header,
+    )
+    return CommandResults(
+        readable_output=readable_output,
+        outputs_prefix="Koi.KoidexRiskReport",
+        outputs_key_field="item_id",
+        outputs=report,
+    )
+
+
 COMMAND_MAP: dict[str, Any] = {
     "test-module": test_module,
     "koi-get-events": get_events_command,
@@ -2268,6 +3005,18 @@ COMMAND_MAP: dict[str, Any] = {
     "koi-inventory-item-get": koi_inventory_item_get_command,
     "koi-inventory-search": koi_inventory_search_command,
     "koi-inventory-item-endpoints-list": koi_inventory_item_endpoints_list_command,
+    # v1.3.0 — read-only expansion commands.
+    "koi-devices-list": koi_devices_list_command,
+    "koi-device-inventory-get": koi_device_inventory_get_command,
+    "koi-runtime-policies-list": koi_runtime_policies_list_command,
+    "koi-runtime-policy-get": koi_runtime_policy_get_command,
+    "koi-findings-list": koi_findings_list_command,
+    "koi-approval-requests-list": koi_approval_requests_list_command,
+    "koi-remediations-list": koi_remediations_list_command,
+    "koi-groups-list": koi_groups_list_command,
+    "koi-users-list": koi_users_list_command,
+    "koi-koidex-search": koi_koidex_search_command,
+    "koi-koidex-risk-report": koi_koidex_risk_report_command,
 }
 
 
